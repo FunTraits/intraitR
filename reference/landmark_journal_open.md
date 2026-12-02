@@ -53,8 +53,8 @@ carrying the journal `path`, the `operator` and the `session_id`.
 ``` r
 d <- file.path(tempdir(), "journal_demo")
 jr <- landmark_journal_open(d, operator = "AT")
-#> Session journal: /tmp/RtmpXJ1WvW/journal_demo/landmarks_AT_20261202T072610Z.tsv
+#> Session journal: /tmp/RtmpjfqKOn/journal_demo/landmarks_AT_20261202T073115Z.tsv
 basename(jr$path)
-#> [1] "landmarks_AT_20261202T072610Z.tsv"
+#> [1] "landmarks_AT_20261202T073115Z.tsv"
 unlink(d, recursive = TRUE)
 ```

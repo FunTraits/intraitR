@@ -26,6 +26,8 @@ digitize_fishmorph_reference(
   operator = NULL,
   xlsx_flush_every = 10L,
   mode = c("reconstruct", "correct", "new"),
+  species = NULL,
+  new_filter = c("all", "missing"),
   mlmorph_dir = NULL,
   predictor = NULL,
   python = NULL,
@@ -85,6 +87,24 @@ digitize_fishmorph_reference(
 
   Starting queue; switchable in the app.
 
+- species:
+
+  Optional: restrict the `"reconstruct"` and `"correct"` queues to these
+  species (a correction campaign). Either a character vector of names
+  (`"Genus.species"`, `"Genus species"` or `"Genus_species"`, case
+  ignored), or the path of a file listing them: a `.tsv`/`.csv` whose
+  column `espece`, `species` or `Genus.species` (otherwise the first
+  column) holds the names, or a plain text file with one name per line.
+  `NULL` (default): every species. The `"new"` queue is not affected.
+
+- new_filter:
+
+  Which photographs of `new_photo_dir` make the `"new"` queue: `"all"`
+  (default) every one, `"missing"` only those of a FISHMORPH species
+  (present in `seg_sheet`) that has no landmark yet, neither in
+  `lm_sheet` nor in `new_sheet` – the photographs that fill a gap of the
+  base. The species is read from the file name.
+
 - mlmorph_dir, predictor, python:
 
   ml-morph resources, as in
@@ -123,7 +143,10 @@ The path of the working copy, invisibly. Called for its side effect.
 
 - `"new"`: the photographs of `new_photo_dir`, one entry per photograph,
   written to `new_sheet` (species name typed in the *Species* field,
-  scale bar 20-21 optional).
+  scale bar 20-21 optional). Once saved, the photograph is MOVED to
+  `photo_dir` and the row joins `"correct"` – unless the species already
+  has a photograph in `photo_dir`, in which case it stays in
+  `new_photo_dir`.
 
 ## What is written where
 

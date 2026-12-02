@@ -1,5 +1,137 @@
 # Changelog
 
+## intraitR 1.48.0
+
+- MODÈLES DE PRÉDICTION v3
+  ([`install_mlmorph_models()`](https://funtraits.github.io/intraitR/reference/install_mlmorph_models.md)),
+  réentraînés le 2026-12-01 sur la campagne INTRAIT et FISHMORPH
+  remesurées (bloc d’entraînement 6 197 configurations, contre 4 632
+  pour la v2 ; photos de musée récupérées : un point projeté hors du
+  cadre n’écarte plus le spécimen). Règles d’étiquetage : un point «
+  derived » n’est une étiquette que pour 8, 9 et 11 ; « adjusted » et
+  les enregistrements « AT-auto » ne comptent que pour leurs points
+  vérifiés ; les points « validated » ont un poids plein ; seuls les
+  points posés à la main servent à l’évaluation. Modèle fin, 2e étage
+  (tête, pectorale, caudale) et réseau global réentraînés ; règle
+  (échelle) inchangée.
+- Validation (même bloc test, apparié) : modèle fin, erreur médiane par
+  spécimen 1,40 -\> 1,25 % de Bl (campagne) et 2,24 -\> 2,17 %
+  (FISHMORPH), gain maximal sur les photos de musée (1,84 -\> 1,70). Au
+  niveau des 9 rapports (spécimens entièrement cliqués, 268 campagne /
+  ~590 FISHMORPH, intervalles bootstrap à 95 %) : la nouvelle chaîne est
+  meilleure en estimation ponctuelle sur la plupart des traits,
+  significativement pour RMl (chaîne cliquée, campagne), BEl
+  (automatique, campagne), VEp et OGp (automatique, FISHMORPH) ; seule
+  PFv recule en chaîne automatique sur FISHMORPH (limite de
+  significativité). Les autres écarts ne sont pas distinguables.
+
+## intraitR 1.47.10
+
+- NOUVEAU : `digitize_fishmorph_reference(new_filter = "missing")`
+  réduit la file « new » aux photographies qui comblent un trou de la
+  base : espèce présente dans `Global_segments` (FISHMORPH) et sans
+  aucun landmark, ni dans `Global_Landmark` ni dans `New_specimen`
+  (espèce lue dans le nom de fichier). Recalculé à chaque relecture du
+  dossier ; le nombre retenu est annoncé au lancement. `"all"` (défaut)
+  : comportement inchangé.
+
+## intraitR 1.47.9
+
+- NOUVEAU
+  ([`digitize_fishmorph_reference()`](https://funtraits.github.io/intraitR/reference/digitize_fishmorph_reference.md),
+  file « new ») : bouton « Remove photo » dans la barre d’actions,
+  visible seulement dans la file « new ». Après confirmation, la
+  photographie quitte la file sans être effacée : elle est déplacée dans
+  `<new_photo_dir>/_supprimees/` (jamais relu comme file ; un homonyme
+  reçoit un suffixe horodaté), d’où on la remet à la main. Refusé pour
+  une photographie qui a déjà une ligne dans `New_specimen` ou qui a
+  déjà rejoint `photo_dir` après sa mesure. Côté store :
+  `.fm_store_open()$discard_new(k)`.
+
+## intraitR 1.47.8
+
+- NOUVEAU : `digitize_fishmorph_reference(species = )` restreint les
+  files « reconstruct » et « correct » à une liste d’espèces (campagne
+  de correction). Un vecteur de noms (`Genus.species`, `Genus species`
+  ou `Genus_species`, casse ignorée) ou le chemin d’un fichier : TSV/CSV
+  dont la colonne `espece`, `species` ou `Genus.species` (sinon la
+  première) porte les noms – par exemple
+  `a_corriger_landmarks_vote_ml_2026-11-30.tsv` – ou un texte à un nom
+  par ligne. L’ordre alphabétique des files est conservé, la file « new
+  » n’est pas touchée, et les noms qui ne tombent dans aucune des deux
+  files (pas de photographie, absents de la feuille) sont signalés au
+  lancement.
+
+## intraitR 1.47.7
+
+- `.fm_store_open()$seed()` renvoie aussi `reviewed_by`, `review_date`
+  et `mm_per_px` : un ré-enregistrement scripté (correction par lot)
+  réécrit la ligne sans effacer le tampon de révision ni l’échelle.
+
+- NOUVEAU
+  ([`digitize_fishmorph_reference()`](https://funtraits.github.io/intraitR/reference/digitize_fishmorph_reference.md),
+  file « new ») : une photographie mesurée « passe » dans le circuit
+  normal. À l’enregistrement, elle est DÉPLACÉE de `new_photo_dir` vers
+  `photo_dir` et la ligne rejoint la file « correct » (dans la session,
+  et aux lancements suivants). Elle n’est pas déplacée si l’espèce a
+  déjà une photographie dans `photo_dir` (l’app n’en lit qu’une par
+  espèce) ou si un fichier du même nom s’y trouve. Pendant la session,
+  sa position dans la file « new » ne change pas (« Save & next » passe
+  bien à la suivante) ; au lancement suivant elle n’y figure plus. Les
+  photographies déjà mesurées avant cette version sont déplacées à
+  l’ouverture.
+
+- Une espèce présente sur `Global_Landmark` avec une ligne VIDE (jamais
+  mesurée) et mesurée via « new » est désormais représentée par sa ligne
+  de `New_specimen` dans « correct » ; auparavant ses points restaient
+  invisibles, et une fois sa photographie dans `photo_dir` la ligne vide
+  revenait en « reconstruct », sans graine.
+
+- CORRECTION
+  ([`digitize_fishmorph_reference()`](https://funtraits.github.io/intraitR/reference/digitize_fishmorph_reference.md),
+  file « new » vide) : un `new_photo_dir` donné en chemin RELATIF
+  (`"00_Data/FishMORPH/.../Photos nouvelles"`) n’était pas rendu absolu,
+  contrairement à `photo_dir` et au classeur. L’application Shiny
+  tournant depuis son propre dossier dans le package installé, ce chemin
+  n’y désignait rien : la file « new » affichait « 0 new photograph(s) »
+  alors que [`list.files()`](https://rdrr.io/r/base/list.files.html)
+  trouvait les photographies à la console. `new_photo_dir`,
+  `journal_dir` et `out_path` sont désormais normalisés dans le lanceur,
+  et `photo_dir`/`new_photo_dir` à nouveau dans `.fm_store_open()`
+  (défense en profondeur : `refresh_new()` relit le dossier plus tard).
+  Nouveau test : chemin relatif puis changement de répertoire de
+  travail.
+
+## intraitR 1.47.6
+
+- CORRECTION (perte de lignes du classeur) : sur une photographie
+  portant plusieurs poissons (plaque), corriger UN poisson dans
+  [`digitize_landmarks()`](https://funtraits.github.io/intraitR/reference/digitize_landmarks.md)
+  (ou depuis
+  [`launch_measure_hub()`](https://funtraits.github.io/intraitR/reference/launch_measure_hub.md))
+  retirait du classeur les lignes des AUTRES poissons de la même
+  photographie. Cause : la clé de provenance
+  ([`photo_provenance_keys()`](https://funtraits.github.io/intraitR/reference/photo_provenance_keys.md))
+  désignait la photographie d’origine et non le poisson, si bien que les
+  poissons d’une plaque formaient « un seul poisson sous plusieurs noms
+  » ; une session ouverte sur une sélection les croyait renommés, les
+  rattachait au poisson ouvert (`frame_changed`), effaçait leurs
+  coordonnées et les fusionnait à l’enregistrement. Le journal restait
+  complet ;
+  [`consolidate_landmarks()`](https://funtraits.github.io/intraitR/reference/consolidate_landmarks.md)
+  permet de reconstruire le classeur.
+  - [`photo_provenance_keys()`](https://funtraits.github.io/intraitR/reference/photo_provenance_keys.md)
+    écarte désormais les codes importés d’une photographie à plusieurs
+    poissons (`src_nindividuals > 1`, ou plusieurs rangs
+    `src_plateindex` différents). Le rang ne sert pas de clé : il n’est
+    pas fiable dans les imports (17 poissons d’une même plaque au rang
+    1). Ces poissons restent rattachés par l’empreinte de leur vignette
+    (`photo_hash`). Nouvel argument `plate_fields`.
+  - [`reconcile_photo_names()`](https://funtraits.github.io/intraitR/reference/reconcile_photo_names.md)
+    ne considère plus comme renommée une ligne dont le fichier est
+    toujours présent dans les dossiers de la session, même s’il ne fait
+    pas partie de la sélection ouverte.
+
 ## intraitR 1.47.5
 
 - NOUVEAU point confondu `Jl = 0` dans les applications de numérisation

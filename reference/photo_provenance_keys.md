@@ -11,7 +11,11 @@ because the link was never written down there.
 ## Usage
 
 ``` r
-photo_provenance_keys(dir, field = "source_path")
+photo_provenance_keys(
+  dir,
+  field = "source_path",
+  plate_fields = c("src_nindividuals", "src_plateindex")
+)
 ```
 
 ## Arguments
@@ -31,6 +35,15 @@ photo_provenance_keys(dir, field = "source_path")
 
   Name of the field holding the identifier of the original. Defaults to
   `"source_path"`.
+
+- plate_fields:
+
+  Names of the import fields recording, in this order, the number of
+  fish on the original and the rank of the fish on it. An original
+  holding several fish (a plate) does not identify ONE fish, so the
+  codes imported from it are left out of the map; they are matched on
+  the fingerprint of their working copies instead. Defaults to
+  `c("src_nindividuals", "src_plateindex")`.
 
 ## Value
 

@@ -667,7 +667,7 @@ td
 #> 
 #> -- Pairwise absolute differences (lower triangle) / p-values (upper triangle) --
 #>                         Barbatula barbatula Barbus barbus Gobio gobio
-#> Barbatula barbatula                      NA        0.0150      0.0150
+#> Barbatula barbatula                      NA        0.0050      0.0050
 #> Barbus barbus                        5.6924            NA      0.2150
 #> Gobio gobio                          4.2303        1.4621          NA
 #> Lepomis gibbosus                     8.0395        2.3471      3.8092
@@ -675,20 +675,20 @@ td
 #> Perca fluviatilis                    0.3809        5.3115      3.8493
 #> Squalius cephalus                    2.9003        2.7921      1.3300
 #>                         Lepomis gibbosus Leuciscus burdigalensis
-#> Barbatula barbatula               0.0150                  0.0900
-#> Barbus barbus                     0.3500                  0.8450
-#> Gobio gobio                       0.0750                  0.5450
-#> Lepomis gibbosus                      NA                  0.6700
+#> Barbatula barbatula               0.0050                  0.1250
+#> Barbus barbus                     0.3650                  0.8800
+#> Gobio gobio                       0.0700                  0.5800
+#> Lepomis gibbosus                      NA                  0.6050
 #> Leuciscus burdigalensis           1.8283                      NA
 #> Perca fluviatilis                 7.6586                  5.8303
 #> Squalius cephalus                 5.1392                  3.3109
 #>                         Perca fluviatilis Squalius cephalus
-#> Barbatula barbatula                0.8550             0.090
-#> Barbus barbus                      0.0050             0.030
-#> Gobio gobio                        0.0050             0.065
-#> Lepomis gibbosus                   0.0100             0.025
-#> Leuciscus burdigalensis            0.1100             0.330
-#> Perca fluviatilis                      NA             0.100
+#> Barbatula barbatula                0.9100             0.065
+#> Barbus barbus                      0.0150             0.040
+#> Gobio gobio                        0.0300             0.035
+#> Lepomis gibbosus                   0.0100             0.010
+#> Leuciscus burdigalensis            0.1250             0.325
+#> Perca fluviatilis                      NA             0.130
 #> Squalius cephalus                  2.5194                NA
 ```
 
@@ -708,8 +708,8 @@ bf
 #> <intrait_bootstrap_fspace> (method = "convexhull")
 #>   2 PCA axes retained (49.8% of variance), 7 species
 #>   Centroid-based reference richness (FD_ref): 11.08
-#>   Bootstrap richness (FD_boot, 100 draws): mean = 14.86, SD = 4.651, 5-95% = [8.575, 23.76]
-#>   Difference (mean FD_boot - FD_ref): 3.783 (one-sided bootstrap p = 0.2178)
+#>   Bootstrap richness (FD_boot, 100 draws): mean = 14.37, SD = 3.853, 5-95% = [8.157, 20.26]
+#>   Difference (mean FD_boot - FD_ref): 3.29 (one-sided bootstrap p = 0.2178)
 plot(bf)
 ```
 
@@ -736,7 +736,7 @@ ss
 #>      Barbatula barbatula  17   +3.68% [-17.46%, +44.84%]
 #>            Barbus barbus  30   +2.96%  [+0.00%, +24.61%]
 #>  Leuciscus burdigalensis   4   +2.07% [-17.57%, +40.92%]
-#>         Lepomis gibbosus   9   +0.00% [-11.49%, +18.18%]
+#>         Lepomis gibbosus   9   -0.00% [-11.49%, +18.18%]
 plot(ss)
 ```
 
@@ -759,8 +759,8 @@ cmp
 #> <intrait_richness_comparison>
 #>   2 method(s) requested, 2 succeeded
 #>      method status fd_ref fd_boot_mean pct_diff p_value significant
-#>  dendrogram     ok   16.9        19.62   +16.1%  0.2673       FALSE
-#>  convexhull     ok  11.08        15.31   +38.2%  0.1287       FALSE
+#>  dendrogram     ok   16.9        19.24   +13.8%   0.297       FALSE
+#>  convexhull     ok  11.08        14.06   +26.9%  0.2871       FALSE
 #> 
 #>   0/2 method(s) agree that individual-based richness significantly
 #>   exceeds the centroid-based reference (p < 0.05).

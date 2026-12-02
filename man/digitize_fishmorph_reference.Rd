@@ -17,6 +17,8 @@ digitize_fishmorph_reference(
   operator = NULL,
   xlsx_flush_every = 10L,
   mode = c("reconstruct", "correct", "new"),
+  species = NULL,
+  new_filter = c("all", "missing"),
   mlmorph_dir = NULL,
   predictor = NULL,
   python = NULL,
@@ -55,6 +57,20 @@ together.}
 
 \item{mode}{Starting queue; switchable in the app.}
 
+\item{species}{Optional: restrict the \code{"reconstruct"} and \code{"correct"} queues
+to these species (a correction campaign). Either a character vector of
+names (\code{"Genus.species"}, \code{"Genus species"} or \code{"Genus_species"}, case
+ignored), or the path of a file listing them: a \code{.tsv}/\code{.csv} whose column
+\code{espece}, \code{species} or \code{Genus.species} (otherwise the first column) holds
+the names, or a plain text file with one name per line. \code{NULL} (default):
+every species. The \code{"new"} queue is not affected.}
+
+\item{new_filter}{Which photographs of \code{new_photo_dir} make the \code{"new"}
+queue: \code{"all"} (default) every one, \code{"missing"} only those of a FISHMORPH
+species (present in \code{seg_sheet}) that has no landmark yet, neither in
+\code{lm_sheet} nor in \code{new_sheet} -- the photographs that fill a gap of the
+base. The species is read from the file name.}
+
 \item{mlmorph_dir, predictor, python}{ml-morph resources, as in
 \code{\link[=digitize_landmarks]{digitize_landmarks()}}.}
 
@@ -89,7 +105,9 @@ FISHMORPH proportions, so most of the work is checking.
 new-specimen sheet; their points are reloaded, to be reviewed and moved.
 \item \code{"new"}: the photographs of \code{new_photo_dir}, one entry per photograph,
 written to \code{new_sheet} (species name typed in the \emph{Species} field, scale
-bar 20-21 optional).
+bar 20-21 optional). Once saved, the photograph is MOVED to \code{photo_dir}
+and the row joins \code{"correct"} -- unless the species already has a
+photograph in \code{photo_dir}, in which case it stays in \code{new_photo_dir}.
 }
 }
 

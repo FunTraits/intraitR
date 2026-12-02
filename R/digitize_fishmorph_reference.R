@@ -18,7 +18,9 @@
 #'   new-specimen sheet; their points are reloaded, to be reviewed and moved.
 #' * `"new"`: the photographs of `new_photo_dir`, one entry per photograph,
 #'   written to `new_sheet` (species name typed in the *Species* field, scale
-#'   bar 20-21 optional).
+#'   bar 20-21 optional). Once saved, the photograph is MOVED to `photo_dir`
+#'   and the row joins `"correct"` -- unless the species already has a
+#'   photograph in `photo_dir`, in which case it stays in `new_photo_dir`.
 #'
 #' @section What is written where:
 #' Every save is appended to the journal FIRST (the source of truth, read by
@@ -50,6 +52,18 @@
 #' @param operator Operator identifier (`NULL`: the system user).
 #' @param xlsx_flush_every Records between two writes of the workbook.
 #' @param mode Starting queue; switchable in the app.
+#' @param new_filter Which photographs of `new_photo_dir` make the `"new"`
+#'   queue: `"all"` (default) every one, `"missing"` only those of a FISHMORPH
+#'   species (present in `seg_sheet`) that has no landmark yet, neither in
+#'   `lm_sheet` nor in `new_sheet` -- the photographs that fill a gap of the
+#'   base. The species is read from the file name.
+#' @param species Optional: restrict the `"reconstruct"` and `"correct"` queues
+#'   to these species (a correction campaign). Either a character vector of
+#'   names (`"Genus.species"`, `"Genus species"` or `"Genus_species"`, case
+#'   ignored), or the path of a file listing them: a `.tsv`/`.csv` whose column
+#'   `espece`, `species` or `Genus.species` (otherwise the first column) holds
+#'   the names, or a plain text file with one name per line. `NULL` (default):
+#'   every species. The `"new"` queue is not affected.
 #' @param mlmorph_dir,predictor,python ml-morph resources, as in
 #'   [digitize_landmarks()].
 #' @param display `"canvas"` (default, drawn in the browser) or `"plot"`; see
@@ -82,10 +96,13 @@ digitize_fishmorph_reference <- function(
     operator = NULL,
     xlsx_flush_every = 10L,
     mode = c("reconstruct", "correct", "new"),
+    species = NULL,
+    new_filter = c("all", "missing"),
     mlmorph_dir = NULL, predictor = NULL, python = NULL,
     display = c("canvas", "plot"),
     launch.browser = TRUE, ...) {
   mode <- match.arg(mode)
+  new_filter <- match.arg(new_filter)
   display <- match.arg(display)
   one <- function(x, what) {
     if (!is.character(x) || length(x) != 1L || is.na(x))
@@ -102,7 +119,14 @@ digitize_fishmorph_reference <- function(
   if (!dir.exists(photo_dir))
     stop("Photograph folder not found: ", photo_dir, call. = FALSE)
   photo_dir <- normalizePath(photo_dir, mustWork = TRUE)
-  journal_dir <- one(journal_dir, "journal_dir")
+  # Every path handed to the app is made ABSOLUTE here: shiny::runApp() runs the
+  # app from its own folder inside the installed package, so a relative path
+  # typed at the console ("00_Data/.../Photos nouvelles") points nowhere there.
+  # new_photo_dir was the one left relative -- the "new" queue came up empty
+  # (0 photograph) while list.files() at the console found them all.
+  new_photo_dir <- normalizePath(new_photo_dir, winslash = "/", mustWork = FALSE)
+  journal_dir <- normalizePath(one(journal_dir, "journal_dir"), winslash = "/",
+                               mustWork = FALSE)
   ruler_mm <- suppressWarnings(as.numeric(ruler_mm))
   if (length(ruler_mm) != 1L || is.na(ruler_mm) || ruler_mm <= 0)
     stop("`ruler_mm` must be a single positive number.", call. = FALSE)
@@ -115,6 +139,7 @@ digitize_fishmorph_reference <- function(
   if (is.null(out_path))
     out_path <- if (grepl("_reconstructed\\.xlsx$", xlsx_path)) xlsx_path
                 else sub("\\.xlsx$", "_reconstructed.xlsx", xlsx_path)
+  out_path <- normalizePath(out_path, winslash = "/", mustWork = FALSE)
 
   app_dir <- system.file("shiny", "landmarking_app", package = "intraitR")
   if (!nzchar(app_dir) || !file.exists(file.path(app_dir, "app.R")))
@@ -130,7 +155,8 @@ digitize_fishmorph_reference <- function(
     target = "fishmorph", display = display,
     fm = list(xlsx_path = xlsx_path, out_path = out_path, photo_dir = photo_dir,
               new_photo_dir = new_photo_dir, seg_sheet = seg_sheet,
-              lm_sheet = lm_sheet, new_sheet = new_sheet),
+              lm_sheet = lm_sheet, new_sheet = new_sheet,
+              species = .fm_read_species(species), new_filter = new_filter),
     photo_dir = photo_dir, photos = character(0), xlsx_path = out_path,
     journal_dir = journal_dir, operator = operator, mode = mode,
     ruler_mm = ruler_mm, xlsx_flush_every = xlsx_flush_every,
@@ -143,6 +169,30 @@ digitize_fishmorph_reference <- function(
                      python = python, predictor = predictor,
                      launch.browser = launch.browser, ...)
   invisible(out_path)
+}
+
+# `species =` of digitize_fishmorph_reference(): a vector of names, or a file
+# listing them (the TSV the correction scripts write, or one name per line).
+.fm_read_species <- function(species) {
+  if (is.null(species)) return(NULL)
+  if (!is.character(species) || !length(species))
+    stop("`species` must be a character vector of names or the path of a file.",
+         call. = FALSE)
+  if (length(species) == 1L && file.exists(species) && !dir.exists(species)) {
+    f <- species
+    if (grepl("\\.(tsv|csv|txt)$", f, ignore.case = TRUE) &&
+        grepl("[\t,;]", readLines(f, n = 1L, warn = FALSE)[1])) {
+      sep <- if (grepl("\\.csv$", f, ignore.case = TRUE)) "," else "\t"
+      d <- utils::read.delim(f, sep = sep, stringsAsFactors = FALSE,
+                             check.names = FALSE, encoding = "UTF-8")
+      col <- intersect(c("espece", "species", "Genus.species"), names(d))
+      species <- as.character(d[[if (length(col)) col[1] else 1L]])
+    } else species <- readLines(f, warn = FALSE, encoding = "UTF-8")
+  }
+  species <- trimws(species)
+  species <- unique(species[!is.na(species) & nzchar(species)])
+  if (!length(species)) stop("`species` lists no species.", call. = FALSE)
+  species
 }
 
 # A folder named with or without its accents is the same folder to the person

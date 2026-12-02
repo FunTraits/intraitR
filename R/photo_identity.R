@@ -180,6 +180,12 @@ photo_hash_cached <- function(path, cache_file) {
 #'   error: absent provenance is a normal state, not a failure.
 #' @param field Name of the field holding the identifier of the original.
 #'   Defaults to `"source_path"`.
+#' @param plate_fields Names of the import fields recording, in this order,
+#'   the number of fish on the original and the rank of the fish on it. An
+#'   original holding several fish (a plate) does not identify ONE fish, so the
+#'   codes imported from it are left out of the map; they are matched on the
+#'   fingerprint of their working copies instead. Defaults to
+#'   `c("src_nindividuals", "src_plateindex")`.
 #'
 #' @return A named character vector, names = specimen (photograph) codes,
 #'   values = the key of the original they were imported from, ready to pass as
@@ -205,7 +211,9 @@ photo_hash_cached <- function(path, cache_file) {
 #' unlink(d, recursive = TRUE)
 #'
 #' @export
-photo_provenance_keys <- function(dir, field = "source_path") {
+photo_provenance_keys <- function(dir, field = "source_path",
+                                  plate_fields = c("src_nindividuals",
+                                                   "src_plateindex")) {
   out <- stats::setNames(character(0), character(0))
   if (is.null(dir) || !length(dir)) return(out)
   fs <- unlist(lapply(dir, function(d)
@@ -223,7 +231,7 @@ photo_provenance_keys <- function(dir, field = "source_path") {
     d <- d[, 1:8, drop = FALSE]
     names(d) <- c("record_id", "timestamp", "operator", "app_version",
                   "action", "specimen", "field", "value")
-    d[d$action == "import" & d$field == field, , drop = FALSE]
+    d[d$action == "import" & d$field %in% c(field, plate_fields), , drop = FALSE]
   })
   parts <- parts[!vapply(parts, is.null, logical(1))]
   parts <- parts[vapply(parts, nrow, integer(1)) > 0L]
@@ -233,9 +241,41 @@ photo_provenance_keys <- function(dir, field = "source_path") {
   # Chronological, then last-wins: a specimen re-imported keeps the original it
   # was LAST built from, which is the one the folder now reflects.
   j <- j[order(j$timestamp), , drop = FALSE]
-  src <- stats::setNames(j$value, j$specimen)
-  src <- src[!duplicated(names(src), fromLast = TRUE)]
-  src[!is.na(src) & nzchar(src)]
+  last_of <- function(f) {
+    jj <- j[j$field == f, , drop = FALSE]
+    v <- stats::setNames(jj$value, jj$specimen)
+    v <- v[!duplicated(names(v), fromLast = TRUE)]
+    v[!is.na(v) & nzchar(v)]
+  }
+  src <- last_of(field)
+  if (!length(src)) return(out)
+
+  ## A KEY MUST NAME ONE FISH, NOT ONE PHOTOGRAPH (1.47.6).
+  ##
+  ## A plate -- several fish on one camera file, each cut into its own working
+  ## copy -- gives every fish the SAME original. Keyed on it, the seven fish of
+  ## G-25-0541 were "one fish under seven names": a session opened on one of
+  ## them found the six others missing from its selection, matched them to it
+  ## through the shared key, saw a different pixel size, and re-keyed them onto
+  ## it with their coordinates cleared. The workbook lost the six rows (the
+  ## journal kept them).
+  ##
+  ## The rank on the plate cannot repair the key: it is not reliable (the 17
+  ## fish of G-25-0043_0059 all carry rank 1). The codes of a plate are
+  ## therefore LEFT OUT of the map. They lose nothing: their working copies are
+  ## fingerprinted, and the fingerprint route matches them. An original is a
+  ## plate when the import says it holds several fish, or when several ranks
+  ## were recorded on it.
+  n_ind <- if (length(plate_fields) >= 1L) last_of(plate_fields[1]) else character(0)
+  rank  <- if (length(plate_fields) >= 2L) last_of(plate_fields[2]) else character(0)
+  many <- names(n_ind)[suppressWarnings(as.numeric(n_ind)) > 1]
+  plate_src <- unique(src[names(src) %in% many])
+  if (length(rank)) {
+    r <- rank[names(rank) %in% names(src)]
+    n_rank <- tapply(r, src[names(r)], function(v) length(unique(v)))
+    plate_src <- union(plate_src, names(n_rank)[n_rank > 1])
+  }
+  src[!src %in% plate_src]
 }
 
 
@@ -445,6 +485,13 @@ reconcile_photo_names <- function(x, photos, hashes = NULL,
   ##     `specimen`, so a plate's `_i2` and a repeat's `_AT_rep3` look up the
   ##     photograph they belong to rather than failing to be found.
   prov_target <- rep(NA_integer_, nrow(x))
+  ## A FILE STILL ON DISK UNDER ITS NAME WAS NOT RENAMED (1.47.6). `photos` is
+  ## often a SELECTION (the hub opens the digitizer on the photographs ticked),
+  ## so "not among `photos`" does not mean "gone". The folders the session runs
+  ## over are listed once; a row whose file is still there is left alone.
+  on_disk <- unique(basename(unlist(lapply(unique(dirname(photos)), function(d)
+    tryCatch(list.files(d), error = function(e) character(0))),
+    use.names = FALSE)))
   if (length(provenance) && !is.null(names(provenance))) {
     pv <- as.character(provenance); names(pv) <- names(provenance)
     pv <- pv[!is.na(pv) & nzchar(pv)]
@@ -453,6 +500,7 @@ reconcile_photo_names <- function(x, photos, hashes = NULL,
     key_of_row <- pv[row_code]
     for (i in seq_len(nrow(x))) {
       if (x[["photo_file"]][i] %in% files) next        # nothing was renamed
+      if (x[["photo_file"]][i] %in% on_disk) next      # still there: not renamed
       k <- unname(key_of_row[i])
       if (is.na(k)) next
       cand <- which(!is.na(key_of_file) & key_of_file == k)

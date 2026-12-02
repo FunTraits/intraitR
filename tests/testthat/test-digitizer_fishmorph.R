@@ -188,3 +188,144 @@ test_that("the intake helpers frame, name and write a new photograph", {
   intraitR:::.fm_write_img(big, p1)
   expect_identical(tools::md5sum(file.path(d, "_originaux", "Abramis_brama.jpg")), first)
 })
+
+test_that("a RELATIVE new_photo_dir still feeds the 'new' queue after a change of working directory", {
+  # shiny::runApp() runs the app from its own folder: a relative folder typed at
+  # the console must have been made absolute at opening, or the queue is empty.
+  fx <- fm_fixture(); on.exit(unlink(fx$dir, recursive = TRUE), add = TRUE)
+  old <- setwd(fx$dir); on.exit(setwd(old), add = TRUE)
+  st <- suppressMessages(intraitR:::.fm_store_open(
+    "FISHMORPH_PUBLI_test.xlsx", photo_dir = "Photos utilisees",
+    new_photo_dir = "Photos nouvelles"))
+  setwd(tempdir())
+  st$refresh_new()
+  expect_equal(st$labels("new"), "Squalius_cephalus.jpg")
+  expect_equal(unname(st$counts()[["new"]]), 1L)
+  expect_true(file.exists(st$entry("new", 1)$photo))
+})
+
+test_that("a measured 'new' photograph moves to photo_dir and joins 'correct'", {
+  fx <- fm_fixture(); on.exit(unlink(fx$dir, recursive = TRUE), add = TRUE)
+  pu <- file.path(fx$dir, "Photos utilisees"); pn <- file.path(fx$dir, "Photos nouvelles")
+  # the store works on normalised paths (/var -> /private/var on macOS)
+  np <- function(...) normalizePath(file.path(...), winslash = "/", mustWork = FALSE)
+  # Coregonus: listed in the reference with an EMPTY landmark row, and its only
+  # photograph is a new one
+  file.rename(file.path(pu, "Coregonus_lavaretus.jpg"), file.path(pn, "Coregonus_lavaretus.jpg"))
+  st <- fm_open(fx)
+  expect_equal(st$labels("new"), c("Coregonus_lavaretus.jpg", "Squalius_cephalus.jpg"))
+  n_corr0 <- st$n("correct")
+  P <- matrix(NA_real_, 25, 2)
+  for (p in c(1:19, 22L, 23L)) P[p, ] <- c(p + 0.5, p + 1.5)
+  meta <- function(sp) list(species = sp, quality_score = NA, reviewed = FALSE,
+                            ruler_mm = 10, mm_per_px = 0.1)
+  d1 <- st$save("new", 1, P, meta("Coregonus lavaretus"))
+  # moved, and the queue position is unchanged during the session
+  expect_equal(attr(d1, "moved_to"), np(normalizePath(pu, winslash = "/"), "Coregonus_lavaretus.jpg"))
+  expect_true(file.exists(file.path(pu, "Coregonus_lavaretus.jpg")))
+  expect_false(file.exists(file.path(pn, "Coregonus_lavaretus.jpg")))
+  expect_equal(st$n("new"), 2L)
+  expect_equal(normalizePath(st$entry("new", 1)$photo, winslash = "/"), np(pu, "Coregonus_lavaretus.jpg"))
+  expect_equal(st$entry("new", 2)$key, "Squalius_cephalus.jpg")
+  # ...and the species is now in "correct", with its saved points
+  expect_equal(st$n("correct"), n_corr0 + 1L)
+  expect_true("Coregonus lavaretus" %in% st$labels("correct"))
+  k <- match("Coregonus lavaretus", st$labels("correct"))
+  expect_equal(unname(st$seed("correct", k)$P[3, ]), c(3.5, 4.5))
+  st$flush(force = TRUE)
+  # reopened: no longer "new", still "correct", photograph found in photo_dir
+  st2 <- fm_open(list(dir = fx$dir, xlsx = st$out_path))
+  expect_equal(st2$labels("new"), "Squalius_cephalus.jpg")
+  k2 <- match("Coregonus lavaretus", st2$labels("correct"))
+  expect_false(is.na(k2))
+  expect_equal(normalizePath(st2$entry("correct", k2)$photo, winslash = "/"), np(pu, "Coregonus_lavaretus.jpg"))
+  expect_false("Coregonus.lavaretus" %in% st2$labels("correct"))  # the empty row is gone
+})
+
+test_that("a 'new' photograph of a species that already has its photograph stays put", {
+  fx <- fm_fixture(); on.exit(unlink(fx$dir, recursive = TRUE), add = TRUE)
+  pn <- file.path(fx$dir, "Photos nouvelles")
+  writeBin(as.raw(c(0xFF, 0xD8)), file.path(pn, "Abramis_brama_2.jpg"))
+  st <- fm_open(fx)
+  P <- matrix(NA_real_, 25, 2)
+  for (p in c(1:19, 22L, 23L)) P[p, ] <- c(p, p)
+  d <- st$save("new", 1, P, list(species = "Abramis brama", quality_score = NA,
+                                 reviewed = FALSE, ruler_mm = 10, mm_per_px = 0.1))
+  expect_true(is.na(attr(d, "moved_to")))
+  expect_true(file.exists(file.path(pn, "Abramis_brama_2.jpg")))
+})
+
+test_that("`species =` cuts the reconstruct and correct queues to a list", {
+  fx <- fm_fixture(); on.exit(unlink(fx$dir, recursive = TRUE), add = TRUE)
+  open_with <- function(sp) suppressMessages(intraitR:::.fm_store_open(
+    fx$xlsx, photo_dir = file.path(fx$dir, "Photos utilisees"),
+    new_photo_dir = file.path(fx$dir, "Photos nouvelles"), species = sp))
+  st <- open_with("Barbus barbus")
+  expect_equal(st$labels("correct"), "Barbus.barbus")
+  expect_length(st$labels("reconstruct"), 0L)
+  expect_equal(st$labels("new"), "Squalius_cephalus.jpg")    # untouched
+  st <- open_with(c("abramis_brama", "Nopeus.nusquam"))
+  expect_equal(st$labels("reconstruct"), "Abramis.brama")
+  expect_length(st$labels("correct"), 0L)
+  expect_message(intraitR:::.fm_store_open(
+    fx$xlsx, photo_dir = file.path(fx$dir, "Photos utilisees"),
+    new_photo_dir = file.path(fx$dir, "Photos nouvelles"),
+    species = c("Barbus.barbus", "Nopeus.nusquam")), "1 not in these queues")
+  # NULL: every species, as before
+  st <- open_with(NULL)
+  expect_equal(st$labels("correct"), "Barbus.barbus")
+  expect_equal(st$labels("reconstruct"), "Abramis.brama")
+})
+
+test_that("`species` is read from a vector, a TSV (column espece) or a text file", {
+  rd <- intraitR:::.fm_read_species
+  expect_null(rd(NULL))
+  expect_equal(rd(c(" Barbus barbus ", "", NA, "Barbus barbus")), "Barbus barbus")
+  f <- tempfile(fileext = ".tsv"); on.exit(unlink(f), add = TRUE)
+  writeLines(c("espece\tphoto\tsegments_a_revoir", "Barbus.barbus\tB.jpg\tMo",
+               "Abramis.brama\tA.jpg\tPFi,Eh"), f)
+  expect_equal(rd(f), c("Barbus.barbus", "Abramis.brama"))
+  g <- tempfile(fileext = ".txt"); on.exit(unlink(g), add = TRUE)
+  writeLines(c("Barbus barbus", "Abramis brama"), g)
+  expect_equal(rd(g), c("Barbus barbus", "Abramis brama"))
+  expect_error(rd(character(0)), "character vector")
+})
+
+test_that("a 'new' photograph is removed to _supprimees/, never erased", {
+  fx <- fm_fixture(); on.exit(unlink(fx$dir, recursive = TRUE), add = TRUE)
+  nd <- file.path(fx$dir, "Photos nouvelles")
+  writeBin(as.raw(c(0xFF, 0xD8)), file.path(nd, "Rutilus_rutilus.jpg"))
+  st <- fm_open(fx)
+  expect_equal(st$labels("new"), c("Rutilus_rutilus.jpg", "Squalius_cephalus.jpg"))
+  dest <- st$discard_new(1)
+  expect_true(file.exists(dest))
+  expect_equal(basename(dirname(dest)), "_supprimees")
+  expect_false(file.exists(file.path(nd, "Rutilus_rutilus.jpg")))
+  expect_equal(st$labels("new"), "Squalius_cephalus.jpg")
+  expect_equal(st$entry("new", 1)$key, "Squalius_cephalus.jpg")
+  # the _supprimees/ folder is not read back as part of the queue
+  expect_equal(fm_open(fx)$labels("new"), "Squalius_cephalus.jpg")
+  # a second photograph of the same name does not overwrite the first
+  writeBin(as.raw(c(0xFF, 0xD8)), file.path(nd, "Rutilus_rutilus.jpg"))
+  st <- fm_open(fx)
+  d2 <- st$discard_new(match("Rutilus_rutilus.jpg", st$labels("new")))
+  expect_false(identical(d2, dest))
+  expect_true(file.exists(dest) && file.exists(d2))
+  expect_error(st$discard_new(5), "No photograph")
+})
+
+test_that("new_filter = 'missing' keeps only photographs filling a FISHMORPH gap", {
+  fx <- fm_fixture(); on.exit(unlink(fx$dir, recursive = TRUE), add = TRUE)
+  nd <- file.path(fx$dir, "Photos nouvelles")
+  writeBin(as.raw(c(0xFF, 0xD8)), file.path(nd, "Abramis_brama.jpg"))   # gap
+  writeBin(as.raw(c(0xFF, 0xD8)), file.path(nd, "Barbus_barbus 2.jpg")) # landmarked
+  open_f <- function(flt) suppressMessages(intraitR:::.fm_store_open(
+    fx$xlsx, photo_dir = file.path(fx$dir, "Photos utilisees"),
+    new_photo_dir = nd, new_filter = flt))
+  expect_equal(open_f("all")$labels("new"),
+               c("Abramis_brama.jpg", "Barbus_barbus 2.jpg", "Squalius_cephalus.jpg"))
+  st <- open_f("missing")
+  expect_equal(st$labels("new"), "Abramis_brama.jpg")     # Squalius: not FISHMORPH
+  expect_equal(st$labels("correct"), "Barbus.barbus")     # other queues untouched
+  expect_error(open_f("nope"))
+})

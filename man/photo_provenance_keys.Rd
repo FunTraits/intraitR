@@ -4,7 +4,11 @@
 \alias{photo_provenance_keys}
 \title{Provenance keys: which photographs came from the same original}
 \usage{
-photo_provenance_keys(dir, field = "source_path")
+photo_provenance_keys(
+  dir,
+  field = "source_path",
+  plate_fields = c("src_nindividuals", "src_plateindex")
+)
 }
 \arguments{
 \item{dir}{Directory of import journals: tab-separated, one row per
@@ -17,6 +21,13 @@ error: absent provenance is a normal state, not a failure.}
 
 \item{field}{Name of the field holding the identifier of the original.
 Defaults to \code{"source_path"}.}
+
+\item{plate_fields}{Names of the import fields recording, in this order,
+the number of fish on the original and the rank of the fish on it. An
+original holding several fish (a plate) does not identify ONE fish, so the
+codes imported from it are left out of the map; they are matched on the
+fingerprint of their working copies instead. Defaults to
+\code{c("src_nindividuals", "src_plateindex")}.}
 }
 \value{
 A named character vector, names = specimen (photograph) codes,

@@ -635,6 +635,13 @@ main_panel <- function() tagList(
       actionButton("save_specimen", "Save & next", class = "btn-primary",
                    title = "Enter = Validate points + Save & next"),
       actionButton("skip", "Skip"),
+      if (IS_FM) conditionalPanel(
+        "input.session_mode == 'new'", style = "display:inline-block;",
+        actionButton("fm_delete_new", "\U0001F5D1 Remove photo",
+                     class = "btn-outline-danger",
+                     title = paste("Take this photograph out of the 'new' queue. It is not",
+                                   "erased: it goes to '_supprimees/' in the new-photograph",
+                                   "folder (asks for confirmation)."))),
       div(class = "tbsep"),
       actionButton("flush_top", "\U0001F4BE Write the workbook now",
                    class = "btn-outline-success",
@@ -2227,6 +2234,16 @@ server <- function(input, output, session) {
                        type = "error", duration = NULL)
     rv$pending <- FM$pending()
     flush_xlsx()
+    moved <- attr(dropped, "moved_to")
+    if (length(moved) == 1L && !is.na(moved)) {
+      # the store moved the measured photograph to photo_dir: keep the screen on
+      # the file where it now lives (the queue position is unchanged)
+      rv$orig <- moved
+      showNotification(sprintf(paste("Photograph moved to '%s'; the species",
+                                     "is now in the 'correct' queue."),
+                               basename(dirname(moved))),
+                       type = "message", duration = 6)
+    }
     unchecked <- sum(st %in% c("seeded", "predicted"))
     notify(sprintf("'%s' saved to %s (%s)%s.", sp, e$sheet,
                    if (is.finite(q)) sprintf("score %d/5", as.integer(q)) else "not scored",
@@ -3732,6 +3749,40 @@ server <- function(input, output, session) {
                                     "press Save & next now to record its points in the new one.")
                             else "Save the specimen as well if its points changed: this wrote the IMAGE."),
                      type = "warning", duration = if (was_saved) NULL else 10)
+  })
+
+  ## ---- FISHMORPH: remove a photograph of the "new" queue --------------------
+  ## A useless or duplicate photograph (wrong species, drawing, poor view) leaves
+  ## the queue without leaving the disk: FM$discard_new() moves it to
+  ## <new_photo_dir>/_supprimees/. Confirmation first; refused by the store for a
+  ## photograph that already carries a measurement.
+  observeEvent(input$fm_delete_new, {
+    if (!IS_FM || !identical(cur_mode(), "new") || rv$qi < 1L) {
+      notify("Only a photograph of the 'new' queue can be removed.", "warning")
+      return()
+    }
+    e <- FM$entry("new", rv$qi)
+    if (is.null(e)) return()
+    showModal(modalDialog(
+      title = "Remove this photograph?",
+      tags$p(tags$code(e$label), " leaves the 'new' queue."),
+      tags$p("It is not erased: it is moved to ", tags$code("_supprimees/"),
+             " inside ", tags$code(basename(CFG$fm$new_photo_dir)),
+             ", from where it can be put back by hand."),
+      footer = tagList(modalButton("Cancel"),
+                       actionButton("fm_delete_new_ok", "Remove", class = "btn-danger")),
+      easyClose = TRUE))
+  })
+  observeEvent(input$fm_delete_new_ok, {
+    removeModal()
+    k <- rv$qi
+    res <- tryCatch(FM$discard_new(k), error = function(e) e)
+    if (inherits(res, "error")) { notify(conditionMessage(res), "error"); return() }
+    n <- FM$n("new")
+    notify(sprintf("%s moved to _supprimees/ (%d photograph(s) left in 'new').",
+                   basename(res), n), "message")
+    if (n) rv$fm_goto <- FM$labels("new")[min(k, n)]   # the one that followed
+    set_mode("new")
   })
 
   output$saved_info <- renderText({

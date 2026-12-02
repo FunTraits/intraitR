@@ -320,13 +320,21 @@
 .fm_store_open <- function(xlsx_path, out_path = NULL, photo_dir, new_photo_dir,
                            seg_sheet = "Global_segments",
                            lm_sheet = "Global_Landmark",
-                           new_sheet = "new_specimens") {
+                           new_sheet = "new_specimens", species = NULL,
+                           new_filter = c("all", "missing")) {
+  new_filter <- match.arg(new_filter)
   if (!requireNamespace("openxlsx", quietly = TRUE))
     stop("Package \"openxlsx\" is required by digitize_fishmorph_reference().",
          call. = FALSE)
   if (is.null(out_path))
     out_path <- if (grepl("_reconstructed\\.xlsx$", xlsx_path)) xlsx_path
                 else sub("\\.xlsx$", "_reconstructed.xlsx", xlsx_path)
+  # Absolute paths from here on: the store lives inside a Shiny app whose
+  # working directory is not the console's, and list_new()/photo_of_file() are
+  # called again later (refresh_new) -- a relative folder would silently empty
+  # the "new" queue.
+  photo_dir     <- normalizePath(photo_dir, winslash = "/", mustWork = FALSE)
+  new_photo_dir <- normalizePath(new_photo_dir, winslash = "/", mustWork = FALSE)
   if (!file.exists(out_path)) file.copy(xlsx_path, out_path)
 
   # read.xlsx may rename the columns that start with a digit ("1_X" ->
@@ -416,21 +424,66 @@
   if (ncol(new_df)) new_df[] <- lapply(new_df, as.character)
 
   photos <- .fm_photo_index(photo_dir)
+
+  # Move a measured photograph of `new_photo_dir` to `photo_dir` (see
+  # graduate() below). NA when it must stay: the species already has a
+  # photograph in `photo_dir`, a file of that name is there, or the move failed.
+  move_to_photo_dir <- function(f, key) {
+    if (length(f) != 1L || is.na(f) || !file.exists(f) || !dir.exists(photo_dir) ||
+        !identical(normalizePath(dirname(f), winslash = "/", mustWork = FALSE),
+                   new_photo_dir))
+      return(NA_character_)
+    if (length(key) != 1L || is.na(key) || !nzchar(key)) return(NA_character_)
+    if (!is.na(photos[key]) && file.exists(photos[key])) return(NA_character_)
+    dest <- file.path(photo_dir, basename(f))
+    if (file.exists(dest)) return(NA_character_)
+    ok <- suppressWarnings(file.rename(f, dest))
+    if (!ok) ok <- file.copy(f, dest, copy.date = TRUE) && file.exists(dest) &&
+                   unlink(f) == 0L
+    if (!ok) return(NA_character_)
+    photos[key] <<- dest
+    message("Measured photograph moved to ", basename(photo_dir), ": ", basename(f))
+    dest
+  }
+  # Photographs measured in an earlier session (or before this behaviour
+  # existed) graduate at opening, so the queues below see them in place.
+  if (nrow(new_df) && "photo_file" %in% names(new_df)) {
+    done <- which(!is.na(suppressWarnings(as.numeric(new_df[["1_X"]]))) &
+                  !is.na(new_df$photo_file) & nzchar(new_df$photo_file))
+    for (r0 in done)
+      try(move_to_photo_dir(file.path(new_photo_dir, trimws(new_df$photo_file[r0])),
+                            .fm_species_key(as.character(new_df$Genus.species[r0]))),
+          silent = TRUE)
+  }
   seg_df$.key <- .fm_species_key(seg_df$Genus.species)
   lm_df$.key  <- .fm_species_key(lm_df$Genus.species)
   lm_df$.sheet <- rep(lm_sheet, nrow(lm_df))
   lm_df$.srow  <- seq_len(nrow(lm_df))
   lm_df$.photo_file <- rep(NA_character_, nrow(lm_df))
 
+  # a row of the landmark sheet with no point at all (the species is listed in
+  # the reference but was never landmarked)
+  row_empty <- function(df) {
+    xc <- intersect(paste0(c(1:19, 22L, 23L), "_X"), names(df))
+    if (!length(xc) || !nrow(df)) return(rep(TRUE, nrow(df)))
+    apply(df[, xc, drop = FALSE], 1, function(r)
+      all(is.na(suppressWarnings(as.numeric(r)))))
+  }
+  like <- function(target, v)
+    if (is.numeric(target)) suppressWarnings(as.numeric(v))
+    else if (is.logical(target)) as.logical(v) else as.character(v)
+
   # rows of the new-specimen sheet already carrying their points join the
-  # "correct" queue (unless the species is already on the landmark sheet)
+  # "correct" queue, unless the species is already LANDMARKED on the landmark
+  # sheet. A species listed there with an EMPTY row (in the reference, never
+  # measured -- typically a photograph found after publication and digitized
+  # through the "new" queue) is represented by its new-sheet row instead:
+  # otherwise its points stayed invisible, and once its photograph was moved to
+  # `photo_dir` the empty row even came back in "reconstruct", unseeded.
   if (nrow(new_df)) {
     anchor <- suppressWarnings(as.numeric(new_df[["1_X"]]))
     cand <- which(!is.na(anchor))
     if (length(cand)) {
-      like <- function(target, v)
-        if (is.numeric(target)) suppressWarnings(as.numeric(v))
-        else if (is.logical(target)) as.logical(v) else as.character(v)
       add <- as.data.frame(lapply(lm_df, function(cc) rep(cc[NA_integer_], length(cand))),
                            stringsAsFactors = FALSE)
       names(add) <- names(lm_df)
@@ -441,9 +494,13 @@
       add$.key   <- .fm_species_key(add$Genus.species)
       add$.photo_file <- if ("photo_file" %in% names(new_df))
         trimws(as.character(new_df$photo_file[cand])) else NA_character_
-      seen <- (add$.key %in% lm_df$.key) | is.na(add$.key)
+      landmarked <- lm_df$.key[!row_empty(lm_df)]
+      seen <- (add$.key %in% landmarked) | is.na(add$.key)
       add <- add[!seen, , drop = FALSE]
-      if (nrow(add)) lm_df <- rbind(lm_df, add)
+      if (nrow(add)) {
+        lm_df <- lm_df[!(lm_df$.key %in% add$.key), , drop = FALSE]
+        lm_df <- rbind(lm_df, add)
+      }
     }
   }
 
@@ -486,12 +543,41 @@
       if (length(photos)) names(photos)[1] else "<none>"), call. = FALSE)
   q_recon <- alpha(which(lm_missing & lm_df$.key %in% rownames(seg_by_key) & has_photo))
   q_corr  <- alpha(which(!lm_missing & has_photo & !is.na(lm_df$.key)))
-  list_new <- function()
-    if (dir.exists(new_photo_dir))
+  # `species =`: a correction campaign works on a LIST of species only. The two
+  # species queues are cut to it (their order kept); "new" is not touched. A
+  # name of the list that is in neither queue is said, not silently dropped.
+  if (length(species)) {
+    want <- unique(.fm_species_key(species))
+    q_recon <- q_recon[lm_df$.key[q_recon] %in% want]
+    q_corr  <- q_corr[lm_df$.key[q_corr] %in% want]
+    miss <- species[!.fm_species_key(species) %in% lm_df$.key[c(q_recon, q_corr)]]
+    message(sprintf("Species list: %d name(s) -> %d to reconstruct, %d to correct.",
+                    length(species), length(q_recon), length(q_corr)))
+    if (length(miss))
+      message(sprintf("  %d not in these queues (no photograph, or not in '%s'): %s%s",
+                      length(miss), lm_sheet, paste(utils::head(miss, 10), collapse = ", "),
+                      if (length(miss) > 10) ", ..." else ""))
+  }
+  # new_filter = "missing": only the photographs that FILL A GAP -- a species of
+  # the segment sheet (a FISHMORPH species) that has no landmark yet, in the
+  # landmark sheet nor in the new-specimen sheet. Re-evaluated at every listing,
+  # so a species measured in the session leaves the queue at the next refresh.
+  list_new <- function() {
+    f <- if (dir.exists(new_photo_dir))
       sort(list.files(new_photo_dir, full.names = TRUE, ignore.case = TRUE,
                       pattern = "\\.(jpe?g|png|gif|bmp|tiff?)$"))
     else character(0)
+    if (identical(new_filter, "missing") && length(f)) {
+      k <- .fm_species_key(vapply(f, .fm_name_from_file, character(1)))
+      done <- lm_df$.key[!row_empty(lm_df)]
+      f <- f[nzchar(k) & k %in% seg_df$.key & !(k %in% done)]
+    }
+    f
+  }
   new_photos <- list_new()
+  if (identical(new_filter, "missing"))
+    message(sprintf("'new' queue: %d photograph(s) of FISHMORPH species without landmarks.",
+                    length(new_photos)))
 
   pending <- 0L
   col_of_sheet <- function(sh, nm)
@@ -551,7 +637,12 @@
          reviewed = tolower(trimws(as.character(val("reviewed")))) %in%
            c("true", "vrai", "1", "yes", "oui", "y", "x", "ok"),
          collapse_rules = as.character(val("collapse_rules")),
-         ruler_mm = suppressWarnings(as.numeric(val("ruler_mm"))))
+         ruler_mm = suppressWarnings(as.numeric(val("ruler_mm"))),
+         # carried so that a scripted re-save (e.g. a batch correction) can
+         # write the row back without blanking the review stamp or the scale
+         reviewed_by = as.character(val("reviewed_by")),
+         review_date = as.character(val("review_date")),
+         mm_per_px = suppressWarnings(as.numeric(val("mm_per_px"))))
   }
 
   # measured proportions of the species of an entry (NULL: none -> medians)
@@ -561,6 +652,37 @@
     key <- lm_df$.key[e$row]
     if (is.na(key) || !key %in% rownames(seg_by_key)) return(NULL)
     .fm_seed_ratios(as.list(seg_by_key[key, seg_cols]))
+  }
+
+  # A photograph of the "new" queue, once measured, GRADUATES: it is moved from
+  # `new_photo_dir` to `photo_dir` and its row joins the "correct" queue -- the
+  # same path as every other measured species. Not moved (left where it is, and
+  # still found through `photo_file`) when the species already has a photograph
+  # in `photo_dir` (the app reads one photograph per species) or when a file of
+  # that name is there. The queue position of the photograph does not change
+  # during the session (its path is updated in place), so "Save & next" still
+  # lands on the next photograph; at the next launch it is no longer listed in
+  # "new". Returns the new path, or NA when nothing was moved.
+  graduate <- function(k, r) {
+    key <- .fm_species_key(as.character(new_df[r, "Genus.species"]))
+    dest <- move_to_photo_dir(new_photos[k], key)
+    if (is.na(dest)) return(NA_character_)
+    new_photos[k] <<- dest
+    # into the "correct" queue, unless the species is landmarked on the
+    # landmark sheet (then this photograph is a second specimen of it)
+    if (!key %in% lm_df$.key[!row_empty(lm_df)] &&
+        !any(lm_df$.sheet == new_sheet & lm_df$.srow == r)) {
+      add <- as.data.frame(lapply(lm_df, function(cc) cc[NA_integer_]),
+                           stringsAsFactors = FALSE)
+      names(add) <- names(lm_df)
+      for (nm in intersect(names(lm_df), names(new_df)))
+        add[[nm]] <- like(lm_df[[nm]], new_df[[nm]][r])
+      add$.sheet <- new_sheet; add$.srow <- r; add$.key <- key
+      add$.photo_file <- basename(dest); add$.photo <- dest
+      lm_df <<- rbind(lm_df, add)
+      q_corr <<- alpha(c(q_corr, nrow(lm_df)))
+    }
+    dest
   }
 
   # write one entry. `meta`: quality_score, reviewed (logical), reviewed_by,
@@ -616,7 +738,9 @@
     wr("review_date", meta$review_date %||% NA)
     wr("collapse_rules", meta$collapse_rules %||% "")
     pending <<- pending + 1L
-    invisible(dropped)
+    moved <- if (identical(e$df, "new"))
+      tryCatch(graduate(k, r), error = function(err) NA_character_) else NA_character_
+    invisible(structure(dropped, moved_to = moved))
   }
 
   flush <- function(force = FALSE, every = 10L) {
@@ -627,12 +751,46 @@
     invisible(TRUE)
   }
   refresh_new <- function() { new_photos <<- list_new(); invisible(new_photos) }
+  # Take photograph k out of the "new" queue. Not erased: MOVED to
+  # <new_photo_dir>/_supprimees/ (a "_" folder is never read as a queue), so a
+  # wrong click is undone by moving the file back. Refused for a photograph that
+  # already has a row in the new-specimen sheet (its measurement would lose its
+  # image) or that is no longer in new_photo_dir (moved to photo_dir after its
+  # measurement). Returns the new path of the file.
+  discard_new <- function(k) {
+    k <- as.integer(k)
+    if (length(k) != 1L || is.na(k) || k < 1L || k > length(new_photos))
+      stop("No photograph at this position of the 'new' queue.", call. = FALSE)
+    f <- new_photos[k]
+    if (is.na(f) || !file.exists(f))
+      stop("Photograph not found: ", basename(f), call. = FALSE)
+    nd <- normalizePath(new_photo_dir, winslash = "/", mustWork = TRUE)
+    if (!identical(normalizePath(dirname(f), winslash = "/", mustWork = TRUE), nd))
+      stop(basename(f), " is no longer in the new-photograph folder ",
+           "(it was moved to photo_dir after its measurement): not removed.",
+           call. = FALSE)
+    if (!is.na(new_row_of(basename(f))))
+      stop(basename(f), " already has a row in '", new_sheet, "': not removed ",
+           "(its measurement would lose its photograph).", call. = FALSE)
+    bin <- file.path(nd, "_supprimees")
+    dir.create(bin, showWarnings = FALSE, recursive = TRUE)
+    dest <- file.path(bin, basename(f))
+    if (file.exists(dest))
+      dest <- file.path(bin, paste0(tools::file_path_sans_ext(basename(f)), "__",
+                                    format(Sys.time(), "%Y%m%d_%H%M%S"), ".",
+                                    tools::file_ext(f)))
+    ok <- file.rename(f, dest) || (file.copy(f, dest) && file.remove(f))
+    if (!ok) stop("Could not move ", basename(f), " to ", bin, call. = FALSE)
+    new_photos <<- new_photos[-k]
+    invisible(dest)
+  }
 
   list(out_path = out_path, lm_sheet = lm_sheet, new_sheet = new_sheet,
        new_photo_dir = new_photo_dir, photo_dir = photo_dir,
        n = function(mode) length(queue(mode)), entry = entry, labels = labels,
        seed = seed, ratios = ratios, save = save, flush = flush,
        pending = function() pending, refresh_new = refresh_new,
+       discard_new = discard_new,
        counts = function() c(reconstruct = length(q_recon),
                              correct = length(q_corr), new = length(new_photos)))
 }

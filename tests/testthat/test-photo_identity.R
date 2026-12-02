@@ -377,3 +377,57 @@ test_that("every function the app calls with :: is actually exported", {
               info = paste("not exported:",
                            paste(setdiff(called, exported), collapse = ", ")))
 })
+
+test_that("fish of one plate are never grouped as one fish (1.47.6)", {
+  # REGRESSION. G-25-0541 carries seven fish, each cut into its own working
+  # copy. Keyed on the original they formed one provenance group, and a session
+  # opened on ONE of them re-keyed the six others onto it, coordinates cleared.
+  d <- file.path(tempdir(), "ph_id_plate")
+  dir.create(file.path(d, "journal"), recursive = TRUE, showWarnings = FALSE)
+  on.exit(unlink(d, recursive = TRUE), add = TRUE)
+  rec <- function(id, sp, f, v) paste(id, "2026-10-20T08:49:32Z", "fix", "1", "import",
+                                     sp, f, v, sep = "\t")
+  writeLines(c(
+    # a plate declared by its number of fish (ranks unreliable: both "1")
+    rec("r1", "SITE_0280", "source_path", "/raw/G-25-0541.JPG"),
+    rec("r1", "SITE_0280", "src_nindividuals", "7"),
+    rec("r1", "SITE_0280", "src_plateindex", "1"),
+    rec("r2", "SITE_0281", "source_path", "/raw/G-25-0541.JPG"),
+    rec("r2", "SITE_0281", "src_nindividuals", "7"),
+    rec("r2", "SITE_0281", "src_plateindex", "1"),
+    # a plate revealed by two different ranks only
+    rec("r3", "SITE_0500", "source_path", "/raw/G-25-0700.JPG"),
+    rec("r3", "SITE_0500", "src_plateindex", "1"),
+    rec("r4", "SITE_0501", "source_path", "/raw/G-25-0700.JPG"),
+    rec("r4", "SITE_0501", "src_plateindex", "2"),
+    # one fish, renamed: rank "1" on one code only -- still grouped
+    rec("r5", "SITE_SQUCEP_004", "source_path", "/raw/T-26-0011.jpeg"),
+    rec("r5", "SITE_SQUCEP_004", "src_plateindex", "1"),
+    rec("r6", "SITE_BARBAR_025", "source_path", "/raw/T-26-0011.jpeg")),
+    file.path(d, "journal", "campaign_fix_1.tsv"))
+  k <- photo_provenance_keys(file.path(d, "journal"))
+  expect_false(any(c("SITE_0280", "SITE_0281", "SITE_0500", "SITE_0501") %in% names(k)))
+  expect_identical(unname(k[c("SITE_SQUCEP_004", "SITE_BARBAR_025")]),
+                   rep("/raw/T-26-0011.jpeg", 2))
+
+  # The session is opened on 0281 ONLY; 0280's crop is next to it on disk.
+  dir.create(file.path(d, "prepared"), showWarnings = FALSE)
+  p280 <- file.path(d, "prepared", "SITE_0280.jpg"); writeLines("a", p280)
+  p281 <- file.path(d, "prepared", "SITE_0281.jpg"); writeLines("b", p281)
+  meas <- data.frame(specimen = c("SITE_0280", "SITE_0281"),
+                     individual = c("SITE_0280", "SITE_0281"),
+                     photo_file = c("SITE_0280.jpg", "SITE_0281.jpg"),
+                     img_w = c(743, 900), img_h = c(500, 610),
+                     stringsAsFactors = FALSE)
+  # the OLD keys (photograph only) -- the very grouping that caused the loss:
+  # a row whose file is still on disk is not "renamed", so nothing moves
+  old_keys <- c(SITE_0280 = "/raw/G-25-0541.JPG", SITE_0281 = "/raw/G-25-0541.JPG")
+  r <- reconcile_photo_names(meas, p281, provenance = old_keys)
+  expect_identical(r$data$specimen, meas$specimen)
+  expect_equal(nrow(r$changes), 0L)
+  # the new keys leave plate fish out entirely, even once the file is gone
+  unlink(p280)
+  r2 <- reconcile_photo_names(meas, p281, provenance = k)
+  expect_identical(r2$data$specimen, meas$specimen)
+  expect_equal(nrow(r2$changes), 0L)
+})
